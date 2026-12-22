@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meus Treinos</title>
+<meta name="theme-color" content="#111417">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Treinos">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="icon" href="icone-192.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<main id="tela"></main>
+<nav id="abas" aria-label="Telas do app">
+  <button data-a="aba" data-id="treino">Treino</button>
+  <button data-a="aba" data-id="historico">Histórico</button>
+  <button data-a="aba" data-id="suplementos">Suplementos</button>
+  <button data-a="aba" data-id="ajustes">Ajustes</button>
+</nav>
+<dialog id="folha"></dialog>
+<div id="aviso" role="status" aria-live="polite"></div>
+<input type="file" id="arquivo" accept=".json,application/json" hidden>
+<script src="app.js"></script>
+</body>
+</html>
