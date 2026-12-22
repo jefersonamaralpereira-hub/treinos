@@ -63,7 +63,10 @@ function dataLocal(d = new Date()) {
 const comoData = s => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d, 12); };
 const dataBonita = s => s === dataLocal() ? 'Hoje' : comoData(s).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
 
-const HALTER = '<svg class="halter" viewBox="0 0 120 60" aria-hidden="true"><rect x="22" y="26" width="76" height="8" rx="2"/><rect x="24" y="6" width="13" height="48" rx="4"/><rect x="10" y="15" width="10" height="30" rx="4"/><rect x="83" y="6" width="13" height="48" rx="4"/><rect x="100" y="15" width="10" height="30" rx="4"/></svg>';
+// Cada treino ganha a imagem do seu primeiro grupo muscular
+const IMAGENS = { Peito: 'halter', Costas: 'anilha', Pernas: 'kettlebell', Panturrilha: 'kettlebell', 'Abdômen': 'kettlebell' };
+const imagem = t => { const i = t.itens[0]; return (i && IMAGENS[i.ex ? exer(i.ex).grupo : i.grupo]) || 'halter'; };
+const titulo = t => { const [a, ...b] = t.nome.split(' · '); return b.length ? { sigla: 'Treino ' + a, nome: b.join(' · ') } : { sigla: '', nome: t.nome }; };
 
 let relogioAviso;
 function aviso(texto) {
@@ -76,7 +79,7 @@ function aviso(texto) {
 /* ========== 3. SALVAR E LER NO APARELHO ========== */
 
 let dados = carregar();
-let ui = { aba: 'treino', aberto: 0, hist: null, editar: null, lista: false, dia: dataLocal(), plano: false, calendario: false, mes: dataLocal().slice(0, 7), diaCal: null, grafico: 'carga' };
+let ui = { aba: 'treino', aberto: null, hist: null, editar: null, lista: false, dia: dataLocal(), plano: false, calendario: false, mes: dataLocal().slice(0, 7), diaCal: null, grafico: 'carga', foco: null };
 
 function carregar() {
   let texto = null;
@@ -203,92 +206,128 @@ function fecharEsquecido() {
 
 function mostrar(irAoTopo = false) {
   const telas = { treino: telaTreino, historico: telaHistorico, suplementos: telaSuplementos, ajustes: telaAjustes };
+  seguem = null;
   $('#tela').innerHTML = telas[ui.aba]();
+  document.querySelectorAll('.regua').forEach(centrar);
   document.querySelectorAll('#abas button').forEach(b => {
     if (b.dataset.id === ui.aba) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
-  if (irAoTopo) scrollTo(0, 0);
+  document.body.className = ui.aba === 'treino' && !ui.plano && !dados.sessao ? 'inicio' : '';
+  if (irAoTopo) {
+    scrollTo(0, 0);
+    const t = $('#tela'); t.classList.remove('entra'); void t.offsetWidth; t.classList.add('entra');
+  }
 }
+
+const SETA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>', CERTO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg>';
+const foto = t => `<img src="${imagem(t)}.webp" alt="" width="1000" height="1000">`;
 
 function telaTreino() {
   if (ui.plano) return telaPlano();
   if (dados.sessao) return telaSessao();
   const info = t => {
     const ultimo = dados.registros.filter(r => r.treino === t.nome).sort(depois)[0];
-    return { grupos: [...new Set(t.itens.map(i => i.ex ? exer(i.ex).grupo : i.grupo))].join(', ') || 'Sem exercícios', ultimo: ultimo ? 'Último: ' + dataBonita(ultimo.data) : 'Ainda não registrado' };
+    return { grupos: [...new Set(t.itens.map(i => i.ex ? exer(i.ex).grupo : i.grupo))].join(', ') || 'Sem exercícios', ultimo: ultimo ? 'Último: ' + dataBonita(ultimo.data) : 'Ainda não feito' };
   };
   // O próximo treino é o seguinte ao último registrado
   const recente = [...dados.registros].sort(depois)[0];
-  const prox = dados.treinos[(dados.treinos.findIndex(t => recente && t.nome === recente.treino) + 1) % dados.treinos.length], p = info(prox);
-  const hoje = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
-  return `<p class="data">${hoje}</p><h1>Pronto para treinar?</h1>${cartaoSemana()}
-    <section class="destaque">${HALTER}<span class="etiqueta">Próximo treino</span><h2>${esc(prox.nome)}</h2><p>${p.grupos}</p>
-      <p class="suave">${plural(prox.itens.length, 'exercício', 'exercícios')} · ${plural(prox.itens.reduce((n, i) => n + i.series, 0), 'série', 'séries')} · ${p.ultimo}</p>
-      <button class="principal largo" data-a="comecar" data-id="${esc(prox.id)}">Começar treino</button></section>
-    <h2>Outros treinos</h2>` + dados.treinos.filter(t => t !== prox).map(t => { const x = info(t); return `<button class="item" data-a="comecar" data-id="${esc(t.id)}"><span><b>${esc(t.nome)}</b>
-      <span class="suave">${x.grupos}</span><span class="suave">${x.ultimo}</span></span><span aria-hidden="true">›</span></button>`; }).join('') +
-    `<button class="item contorno" data-a="abrirPlano"><span><b>Sugestão de treino</b><span class="suave">Veja o equilíbrio dos grupos e um treino para o seu foco</span></span><span aria-hidden="true">›</span></button>`;
+  const prox = dados.treinos[(dados.treinos.findIndex(t => recente && t.nome === recente.treino) + 1) % dados.treinos.length];
+  const nomeProx = titulo(prox), outros = dados.treinos.filter(t => t !== prox);
+  return `<section class="palco">${foto(prox)}<div class="palco-texto"><p class="medio">${esc(nomeProx.sigla) || info(prox).grupos}</p><h1>${esc(nomeProx.nome)}</h1>
+      <button class="partida" data-a="comecar" data-id="${esc(prox.id)}" aria-label="Começar ${esc(prox.nome)}"><span class="medio">${plural(prox.itens.length, 'exercício', 'exercícios')}<br>${plural(prox.itens.reduce((n, i) => n + i.series, 0), 'série', 'séries')}</span><span class="redondo">${SETA}</span></button>
+      ${graficoSemana()}</div></section>
+    <div class="bloco resumos">${linhaSemana()}${linhaRecorde()}${linhaSuplementos()}</div>
+    ${outros.length ? `<h2>Outros treinos</h2><div class="galeria">${outros.map(t => { const x = info(t), n = titulo(t); return `<button data-a="comecar" data-id="${esc(t.id)}">${foto(t)}<span class="suave">${esc(n.sigla) || x.grupos}</span><b>${esc(n.nome)}</b><span class="suave">${x.ultimo}</span></button>`; }).join('')}</div>` : ''}
+    <h2>Seu plano</h2><div class="bloco"><button class="item" data-a="abrirPlano"><span>Sugestão de treino<span class="suave">Equilíbrio entre os grupos e seu foco</span></span><span aria-hidden="true">›</span></button></div>`;
 }
 
+// Um exercício por vez no alto; os outros ficam na lista de baixo
 function telaSessao() {
-  const s = dados.sessao, t = treino(s.treino);
+  const s = dados.sessao, t = treino(s.treino), qtd = s.itens.length;
   const total = s.itens.reduce((n, i) => n + i.series.length, 0), prontas = s.itens.reduce((n, i) => n + feitas(i), 0);
   const vagas = t.itens.map((i, p) => ({ ...i, p })).filter(i => !i.ex);
-  return `<h1>${esc(t.nome)}</h1><div class="andamento"><span><strong>${prontas}</strong> de ${plural(total, 'série feita', 'séries feitas')}</span><span class="trilho"><i style="width:${total ? prontas / total * 100 : 0}%"></i></span></div>` +
-    s.itens.map(cartaoExercicio).join('') +
-    vagas.map(v => `<button class="item tracejado" data-a="definirVaga" data-p="${v.p}"><span>Escolher exercício<span class="suave">${v.grupo}: a definir</span></span><span aria-hidden="true">+</span></button>`).join('') +
-    `<button class="principal largo" data-a="concluir">Concluir treino</button>
-     <button class="largo perigo" data-a="descartar">Cancelar treino</button>`;
+  if (ui.aberto === null) ui.aberto = Math.max(0, s.itens.findIndex(x => feitas(x) < x.series.length));
+  ui.aberto = limitar(ui.aberto, 0, Math.max(0, qtd - 1));
+  const nome = qtd ? exer(s.itens[ui.aberto].ex).nome : t.nome;
+  return `<header class="cena">${foto(t)}<p class="suave">${qtd ? `${ui.aberto + 1} de ${qtd}` : 'Em andamento'}</p><h1 class="${nome.length > 24 ? 'longo' : ''}">${esc(nome)}</h1></header>
+    ${qtd ? cartaoExercicio(s.itens[ui.aberto], ui.aberto) : ''}
+    ${qtd > 1 || vagas.length ? '<h2>Neste treino</h2>' : ''}<div class="bloco">${s.itens.map((x, i) => i === ui.aberto ? '' : `<button class="item" data-a="abrir" data-i="${i}"><span class="${feitas(x) === x.series.length ? 'pronto' : ''}">${esc(exer(x.ex).nome)}</span><span class="medio">${feitas(x) === x.series.length ? '✓' : `${feitas(x)} de ${x.series.length}`}</span></button>`).join('')}
+    ${vagas.map(v => `<button class="item" data-a="definirVaga" data-p="${v.p}"><span>${v.grupo}<span class="suave">Escolher exercício</span></span><span aria-hidden="true">+</span></button>`).join('')}</div>
+    <p class="suave contagem">${prontas} de ${plural(total, 'série feita', 'séries feitas')}</p><button class="principal largo" data-a="concluir">Concluir treino</button>
+    <button class="largo discreto" data-a="descartar">Cancelar treino</button>`;
 }
 
 function cartaoExercicio(item, i) {
-  const e = exer(item.ex), n = feitas(item), aberto = ui.aberto === i;
-  const topo = `<button class="topo" data-a="abrir" data-i="${i}" aria-expanded="${aberto}"><span><h3>${esc(e.nome)}</h3><span class="suave">${e.grupo}</span></span>
-    <span class="anel ${n === item.series.length ? 'completo' : ''}"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19"/><circle class="arco" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="${n / item.series.length * 100} 100"/></svg><span>${n}/${item.series.length}</span></span></button>`;
-  if (!aberto) return `<section class="cartao" id="ex-${i}">${topo}</section>`;
-  const ant = historico(item.ex)[0], sug = sugestao(item.ex);
-  return `<section class="cartao" id="ex-${i}">${topo}
-    <p class="suave">${ant ? `Última vez (${dataBonita(ant.data)}): ${resumo(ant.series)}` : 'Primeira vez: ajuste a carga que você vai usar.'}</p>
-    ${sug && n < item.series.length ? `<div class="sugestao"><p>${item.aumentou ? 'Carga aumentada. Tente pelo menos ' + REP_MIN + ' repetições.' : 'Você fez ' + REP_MAX + ' em todas as séries. Hora de aumentar!'}</p>
-      ${item.aumentou ? '' : `<button class="principal" data-a="aumentar" data-i="${i}">${sug.texto}</button>`}</div>` : ''}
-    ${item.series.map((s, j) => cartaoSerie(s, i, j)).join('')}
-    <div class="dupla"><button data-a="menosSerie" data-i="${i}" ${item.series.length < 2 || item.series[item.series.length - 1].feita ? 'disabled' : ''}>− Série</button>
+  const n = feitas(item), ant = historico(item.ex)[0], sug = sugestao(item.ex), iguais = ant && ant.series.every(s => s.kg === ant.series[0].kg && s.reps === ant.series[0].reps);
+  const antes = n ? '' : `<div class="serie"><p class="medio">Última vez</p><p>${ant ? (iguais ? `${resumo(ant.series.slice(0, 1))}, ${plural(ant.series.length, 'série', 'séries')}` : resumo(ant.series)) : 'Ainda não feito'}</p></div>`;
+  const aumento = !sug || n === item.series.length ? '' : item.aumentou ? `<div class="serie"><p class="medio">Carga aumentada</p><p>Pelo menos ${REP_MIN} repetições</p></div>`
+    : `<button class="serie" data-a="aumentar" data-i="${i}"><span class="medio">Hora de aumentar</span><b>${sug.texto} ›</b></button>`;
+  return `<section class="exercicio">${antes}${aumento}${item.series.map((s, j) => cartaoSerie(s, i, j)).join('')}
+    <div class="dupla opcoes-ex"><button data-a="menosSerie" data-i="${i}" ${item.series.length < 2 || item.series[item.series.length - 1].feita ? 'disabled' : ''}>− Série</button>
     <button data-a="maisSerie" data-i="${i}" ${item.series.length >= 12 ? 'disabled' : ''}>+ Série</button><button data-a="trocar" data-i="${i}">Trocar</button></div></section>`;
 }
 
 function cartaoSerie(s, i, j) {
-  if (s.feita) return `<div class="serie feita"><button data-a="feita" data-i="${i}" data-j="${j}" aria-pressed="true" aria-label="Série ${j + 1} feita, ${num(s.kg)} kg, ${s.reps} repetições. Tocar para corrigir"><span class="marca" aria-hidden="true">✓</span><span>Série ${j + 1}</span><strong>${num(s.kg)} kg × ${s.reps}</strong><span class="suave">Corrigir</span></button></div>`;
-  const campo = (k, nome, passo) => `<div class="ajuste">
-    <button data-a="mudar" data-i="${i}" data-j="${j}" data-k="${k}" data-v="${-passo}" aria-label="Diminuir ${nome}, série ${j + 1}">−</button>
-    <label>${k === 'kg' ? 'kg' : 'reps'}<input aria-label="${nome}, série ${j + 1}" id="v-${i}-${j}-${k}" data-i="${i}" data-j="${j}" data-k="${k}" type="text" inputmode="${k === 'kg' ? 'decimal' : 'numeric'}" autocomplete="off" value="${num(s[k])}"></label>
-    <button data-a="mudar" data-i="${i}" data-j="${j}" data-k="${k}" data-v="${passo}" aria-label="Aumentar ${nome}, série ${j + 1}">+</button></div>`;
-  const atual = ses(i).series.findIndex(x => !x.feita) === j;
-  return `<div class="serie ${atual ? 'atual' : ''}"><div class="serie-topo"><b>Série ${j + 1}</b>
-    <button data-a="feita" data-i="${i}" data-j="${j}" aria-pressed="false" aria-label="Marcar série ${j + 1} como feita">Marcar feita</button></div>
-    <div class="dupla">${campo('kg', 'kg', exer(dados.sessao.itens[i].ex).passo)}${campo('reps', 'repetições', 1)}</div></div>`;
+  if (s.feita) return `<button class="serie feita" data-a="feita" data-i="${i}" data-j="${j}" aria-label="Série ${j + 1} feita, ${num(s.kg)} kg, ${s.reps} repetições. Tocar para corrigir"><span class="medio">Série ${j + 1}</span><span>${num(s.kg)} kg × ${s.reps}  ✓</span></button>`;
+  const livre = ses(i).series.findIndex(x => !x.feita), foco = ui.foco && ui.foco.i === i && ses(i).series[ui.foco.j] && !ses(i).series[ui.foco.j].feita ? ui.foco.j : livre;
+  if (j !== foco) return `<button class="serie espera" data-a="focar" data-i="${i}" data-j="${j}" aria-label="Ajustar série ${j + 1}"><span class="medio">Série ${j + 1}</span><span class="medio" id="p-${i}-${j}">${num(s.kg)} kg × ${s.reps}</span></button>`;
+  const campo = (k, nome) => `<input aria-label="${nome}, série ${j + 1}" id="v-${i}-${j}-${k}" data-i="${i}" data-j="${j}" data-k="${k}" type="text" inputmode="${k === 'kg' ? 'decimal' : 'numeric'}" autocomplete="off" value="${num(s[k])}">`;
+  return `<div class="atual"><p class="qual">Série ${j + 1} <span class="medio">de ${ses(i).series.length}</span></p>
+    <label class="carga" data-l="${num(s.kg).length}"><span class="medida"><span aria-hidden="true">${num(s.kg)}</span>${campo('kg', 'kg')}</span><small>kg</small></label>
+    <div class="trilho">${regua('kg', i, j)}</div>
+    <div class="trilho reps">${regua('reps', i, j)}${campo('reps', 'repetições')}</div><p class="suave">repetições</p>
+    <button class="redondo" data-a="feita" data-i="${i}" data-j="${j}" aria-label="Concluir série ${j + 1}">${CERTO}</button></div>`;
 }
 
+/* ----- Régua: desliza para escolher a carga e as repetições ----- */
+
+// Valores da régua. Na carga, a régua para de um em um aumento do exercício, contado a partir da carga atual
+function valores(k, i, j) {
+  const v = ses(i).series[j][k];
+  if (k === 'reps') { const a = Math.min(1, v); return Array.from({ length: Math.max(30, v + 5) - a + 1 }, (_, n) => a + n); }
+  const p = exer(ses(i).ex).passo, abaixo = Math.min(200, Math.floor(v / p + 1e-9)), ini = v - abaixo * p;
+  return Array.from({ length: abaixo + 61 }, (_, n) => kgOk(ini + n * p)).filter((x, n, l) => !n || x > l[n - 1]);
+}
+// Riscos a cada 10 pontos da tela; um número a cada 100, sempre com o valor atual numerado
+function riscos(k, i, j) {
+  const l = valores(k, i, j);
+  if (k === 'reps') return l.map(v => `<i data-v="${v}">${v}</i>`).join('');
+  const p = exer(ses(i).ex).passo, casa = (p >= 2 && p <= 5 && Number.isInteger(p) ? p : p > 2 ? 5 : 2) * 10, cada = Math.round(100 / casa), meio = l.indexOf(ses(i).series[j].kg);
+  return l.map((v, n) => `<i data-v="${v}" style="flex-basis:${casa}px"${(n - meio) % cada ? (casa === 50 ? ' class="maior"' : '') + '>' : ` class="maior"><span>${num(v)}</span>`}</i>`).join('');
+}
+const regua = (k, i, j) => `<div class="regua" data-i="${i}" data-j="${j}" data-k="${k}" tabindex="-1" aria-hidden="true">${riscos(k, i, j)}</div>`;
+
+// Deixa o valor atual no centro
+function centrar(el) {
+  const { i, j, k } = el.dataset, v = ses(i).series[j][k], casa = el.children[0].offsetWidth;
+  el.style.setProperty('--casa', casa + 'px');
+  el.n = Math.max(0, [...el.children].findIndex(x => +x.dataset.v === v));
+  el.scrollLeft = el.n * casa;
+  marcar(el);
+}
+function marcar(el) { const a = el.querySelector('.sel'); if (a) a.classList.remove('sel'); el.children[el.n].classList.add('sel'); }
+// O número grande ocupa só o espaço do que está escrito, para o "kg" ficar encostado
+function medir(c) { const m = c.closest('.carga'); if (m) { m.dataset.l = c.value.length; c.previousElementSibling.textContent = c.value || '0'; } }
+function escrever(i, j, k, v) { const c = $(`#v-${i}-${j}-${k}`); c.value = num(v); medir(c); }
+
 function telaHistorico() {
-  if (ui.hist) {
-    const e = exer(ui.hist), lista = historico(e.id), sug = sugestao(e.id);
-    return `<button class="voltar" data-a="verHist" data-id="">‹ Histórico</button><h1>${esc(e.nome)}</h1>
-      ${sug ? `<div class="sugestao">Próxima vez: ${sug.texto.toLowerCase()}</div>` : ''}${blocoEvolucao(e.id)}<h2>Registros</h2>
-      ${lista.map(r => `<button class="item" data-a="editarReg" data-id="${esc(r.id)}"><span><b>${dataBonita(r.data)}</b> <span class="suave">${esc(r.treino)}</span>${resumo(r.series)}</span><span class="suave">Editar</span></button>`).join('') || '<p>Nenhum registro.</p>'}`;
-  }
+  if (ui.hist) return telaExercicio(ui.hist);
   const com = dados.exercicios.map(e => ({ e, h: historico(e.id) })).filter(x => x.h.length);
   const topo = `<h1>Histórico</h1><div class="opcoes"><button data-a="verExercicios" aria-pressed="${!ui.calendario}">Exercícios</button><button data-a="verCalendario" aria-pressed="${ui.calendario}">Calendário</button></div>`;
   if (ui.calendario) return topo + telaCalendario();
   return topo + (com.length ? GRUPOS.map(g => {
     const l = com.filter(x => x.e.grupo === g);
-    return l.length ? `<h2>${g}</h2>` + l.map(({ e, h }) => `<button class="item" data-a="verHist" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">${dataBonita(h[0].data)}: ${resumo(h[0].series)}</span></span><span aria-hidden="true">›</span></button>`).join('') : '';
+    return l.length ? `<h2>${g}</h2><div class="bloco">` + l.map(({ e, h }) => { const m = melhorSerie(h[0]); return `<button class="item" data-a="verHist" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">${diaCurto(h[0].data)}</span></span><span>${num(m.kg)} kg × ${m.reps}</span></button>`; }).join('') + '</div>' : '';
   }).join('') : '<p>Seus exercícios aparecem aqui depois que você concluir o primeiro treino.</p>');
 }
 
 function telaSuplementos() {
   const tomou = dados.tomados[ui.dia] || [], hoje = ui.dia === dataLocal();
+  const n = dados.suplementos.filter(s => tomou.includes(s.id)).length;
   return `<h1>Suplementos</h1>
     <div class="dias"><button data-a="dia" data-v="-1" aria-label="Dia anterior">‹</button><b>${dataBonita(ui.dia)}</b><button data-a="dia" data-v="1" aria-label="Próximo dia" ${hoje ? 'disabled' : ''}>›</button></div>
-    ${dados.suplementos.map(s => { const ok = tomou.includes(s.id); return `<button class="item ${ok ? 'tomado' : ''}" data-a="tomei" data-id="${esc(s.id)}" aria-pressed="${ok}"><span>${esc(s.nome)}<span class="suave">${ok ? 'Tomei' : 'Toque para marcar'}</span></span><span class="marca" aria-hidden="true">${ok ? '✓' : ''}</span></button>`; }).join('') || '<p>Sua lista está vazia.</p>'}
+    <div class="painel">${anelGrande(n, dados.suplementos.length)}<p class="suave">${n && n === dados.suplementos.length ? 'Tudo tomado' : 'Tomados no dia'}</p></div><div class="bloco">
+    ${dados.suplementos.map(s => { const ok = tomou.includes(s.id); return `<button class="item ${ok ? 'tomado' : ''}" data-a="tomei" data-id="${esc(s.id)}" aria-pressed="${ok}"><span>${esc(s.nome)}<span class="suave">${ok ? 'Tomei' : 'Toque para marcar'}</span></span><span class="marca" aria-hidden="true">${ok ? '✓' : ''}</span></button>`; }).join('') || '<p>Sua lista está vazia.</p>'}</div>
     <button class="largo" data-a="editarSups">Editar lista</button>`;
 }
 
@@ -296,10 +335,10 @@ function telaAjustes() {
   if (ui.editar) return telaEditarTreino();
   if (ui.lista) return `<button class="voltar" data-a="verLista" data-v="">‹ Ajustes</button><h1>Exercícios</h1>
     <button class="principal largo" data-a="formEx" data-id="">Cadastrar exercício</button>` +
-    GRUPOS.map(g => { const l = dados.exercicios.filter(e => e.grupo === g && !e.arquivado); return l.length ? `<h2>${g}</h2>` + l.map(e => `<button class="item" data-a="formEx" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">Aumenta de ${num(e.passo)} em ${num(e.passo)} kg</span></span><span class="suave">Editar</span></button>`).join('') : ''; }).join('');
-  return `<h1>Ajustes</h1><h2>Treinos</h2>
-    ${dados.treinos.map(t => `<button class="item" data-a="editarTreino" data-id="${esc(t.id)}"><span>${esc(t.nome)}<span class="suave">${plural(t.itens.length, 'exercício', 'exercícios')}</span></span><span aria-hidden="true">›</span></button>`).join('')}
-    <h2>Exercícios</h2><button class="item" data-a="verLista" data-v="1"><span>Ver e editar exercícios<span class="suave">Nome, grupo e aumento de carga</span></span><span aria-hidden="true">›</span></button>
+    GRUPOS.map(g => { const l = dados.exercicios.filter(e => e.grupo === g && !e.arquivado); return l.length ? `<h2>${g}</h2><div class="bloco">` + l.map(e => `<button class="item" data-a="formEx" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">Aumenta de ${num(e.passo)} em ${num(e.passo)} kg</span></span><span class="suave">Editar</span></button>`).join('') + '</div>' : ''; }).join('');
+  return `<h1>Ajustes</h1><h2>Treinos</h2><div class="bloco">
+    ${dados.treinos.map(t => `<button class="item" data-a="editarTreino" data-id="${esc(t.id)}"><span>${esc(t.nome)}<span class="suave">${plural(t.itens.length, 'exercício', 'exercícios')}</span></span><span aria-hidden="true">›</span></button>`).join('')}</div>
+    <h2>Exercícios</h2><button class="item solto" data-a="verLista" data-v="1"><span>Ver e editar exercícios<span class="suave">Nome, grupo e aumento de carga</span></span><span aria-hidden="true">›</span></button>
     <h2>Cópia de segurança</h2><p class="suave">${dados.ultimaCopia ? 'Última cópia: ' + dataBonita(dados.ultimaCopia) + '.' : 'Você ainda não exportou uma cópia.'} Seus dados ficam só neste aparelho. Exporte de vez em quando e guarde o arquivo no iCloud Drive.</p>
     <button class="principal largo" data-a="exportar">Exportar cópia</button><button class="largo" data-a="importar">Importar cópia</button>`;
 }
@@ -367,18 +406,24 @@ function folhaSuplementos() {
 
 const ses = i => dados.sessao.itens[i];
 function tudo(topo) { salvar(); mostrar(topo); }
-function irPara(i) { requestAnimationFrame(() => { const el = $('#ex-' + i); if (el) scrollTo(0, el.getBoundingClientRect().top + scrollY - 12); }); }
+const irPara = () => scrollTo(0, 0);
 
-// Muda um valor; a carga nova vale também para as próximas séries que tinham a mesma carga
+// Muda um valor; a carga nova vale também para as próximas séries que tinham a mesma carga.
+// "seguem" é decidido no começo do movimento, para não arrastar séries com outra carga no caminho
+let seguem = null;
 function definirValor(i, j, k, v) {
-  const series = ses(i).series, antes = series[j][k];
+  const series = ses(i).series, chave = `${i}-${j}-${k}`;
+  if (!seguem || seguem.chave !== chave) {
+    seguem = { chave, lista: [] };
+    if (k === 'kg') for (let x = j + 1; x < series.length && !series[x].feita && series[x].kg === series[j].kg; x++) seguem.lista.push(x);
+  }
   series[j][k] = v;
-  if (k === 'kg') for (let x = j + 1; x < series.length && !series[x].feita && series[x].kg === antes; x++) {
+  for (const x of seguem.lista) {
     series[x].kg = v;
-    $(`#v-${i}-${x}-kg`).value = num(v);
+    const texto = $(`#p-${i}-${x}`);
+    if (texto) texto.textContent = `${num(v)} kg × ${series[x].reps}`;
   }
   dados.sessao.hora = Date.now();
-  salvar();
 }
 
 const acoes = {
@@ -391,23 +436,21 @@ const acoes = {
     dados.sessao = { treino: id, data: dataLocal(), hora: Date.now(), itens: treino(id).itens.filter(i => i.ex).map(i => itemDeSessao(i.ex, i.series)) };
     ui.aberto = 0; tudo(true);
   },
-  abrir({ i }) { ui.aberto = ui.aberto === +i ? -1 : +i; mostrar(); if (ui.aberto >= 0) irPara(i); },
-  mudar({ i, j, k, v }) {
-    const atual = ses(i).series[j][k], novo = (k === 'kg' ? kgOk : repOk)(atual + Number(v));
-    definirValor(+i, +j, k, novo);
-    $(`#v-${i}-${j}-${k}`).value = num(novo);
-  },
+  abrir({ i }) { ui.aberto = +i; ui.foco = null; mostrar(true); },
   feita({ i, j }) {
     const item = ses(i), s = item.series[j];
     if (!s.feita && s.reps < 1) return aviso('Informe pelo menos 1 repetição.');
-    if (s.feita) delete s.feita; else s.feita = true;
+    if (s.feita) { delete s.feita; ui.foco = { i: +i, j: +j }; } else { s.feita = true; ui.foco = null; }
     dados.sessao.hora = Date.now();
     let proximo = -1;
     if (feitas(item) === item.series.length) proximo = dados.sessao.itens.findIndex(x => feitas(x) < x.series.length);
     if (proximo >= 0) ui.aberto = proximo;
+    const altura = () => { const b = $('.atual .redondo'); return b && b.getBoundingClientRect().top; }, antes = altura();
     tudo();
-    if (proximo >= 0) irPara(proximo);
+    if (proximo >= 0) mostrar(true);
+    else if (antes && altura()) scrollBy(0, altura() - antes);   // o botão de concluir fica no mesmo lugar
   },
+  focar({ i, j }) { ui.foco = { i: +i, j: +j }; mostrar(); },
   aumentar({ i }) {
     const item = ses(i), { cargas } = sugestao(item.ex);
     item.series.forEach((s, j) => { if (!s.feita) { s.kg = cargas[j] ?? cargas[cargas.length - 1]; s.reps = REP_MIN; } });
@@ -574,11 +617,40 @@ document.addEventListener('click', ev => {
 // Digitar direto no campo de kg ou repetições
 $('#tela').addEventListener('input', ev => {
   const { i, j, k } = ev.target.dataset, v = lerNum(ev.target.value);
-  if (k && v !== null) definirValor(+i, +j, k, (k === 'kg' ? kgOk : repOk)(v));
+  if (!k) return;
+  medir(ev.target);
+  if (v !== null) { definirValor(+i, +j, k, (k === 'kg' ? kgOk : repOk)(v)); salvar(); }
 });
 $('#tela').addEventListener('change', ev => {
   const { i, j, k } = ev.target.dataset;
-  if (k) ev.target.value = num(ses(i).series[j][k]);
+  if (!k || !dados.sessao || !ev.target.isConnected) return;
+  seguem = null;
+  escrever(i, j, k, ses(i).series[j][k]);
+  const r = $(`.regua[data-k="${k}"]`);
+  r.innerHTML = riscos(k, i, j); centrar(r);   // a régua recomeça no valor digitado
+});
+
+// Deslizar a régua: o valor acompanha o dedo e é salvo quando ela para
+let relogioRegua;
+$('#tela').addEventListener('scroll', ev => {
+  const r = ev.target;
+  if (!r.classList || !r.classList.contains('regua') || r.n === undefined) return;
+  const n = limitar(Math.round(r.scrollLeft / r.children[0].offsetWidth), 0, r.children.length - 1);
+  if (n === r.n) return;
+  r.n = n; marcar(r);
+  const { i, j, k } = r.dataset, v = +r.children[n].dataset.v;
+  definirValor(+i, +j, k, v); escrever(i, j, k, v);
+  clearTimeout(relogioRegua);
+  relogioRegua = setTimeout(() => { seguem = null; salvar(); }, 250);
+}, true);
+// Tocar na régua: na carga, anda um risco para o lado tocado; nas repetições, vai até o número
+$('#tela').addEventListener('click', ev => {
+  const r = ev.target.closest('.regua');
+  if (!r) return;
+  const c = r.getBoundingClientRect(), meio = ev.clientX - c.left - c.width / 2, larg = r.children[0].offsetWidth;
+  const passos = r.dataset.k === 'kg' ? Math.sign(meio) : Math.round(meio / larg);
+  if (r.dataset.k === 'reps' && !passos) return r.parentNode.querySelector('input').focus();
+  r.scrollTo({ left: (r.n + passos) * larg, behavior: 'smooth' });
 });
 $('#tela').addEventListener('focusin', ev => { if (ev.target.matches('input')) ev.target.select(); });
 
