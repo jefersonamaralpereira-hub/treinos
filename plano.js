@@ -34,12 +34,13 @@ const forca = r => Math.max(...r.series.map(s => s.kg * (1 + s.reps / 30)));
 // Parado: pelo menos 5 registros, e os 3 últimos não superaram os anteriores
 function parado(id) {
   const h = historico(id);
-  return h.length >= 5 && Math.max(...h.slice(0, 3).map(forca)) <= Math.max(...h.slice(3).map(forca));
+  const antes = Math.max(...h.slice(3).map(forca));
+  return h.length >= 5 && exer(id).passo > 0 && antes > 0 && Math.max(...h.slice(0, 3).map(forca)) <= antes;   // sem carga ou com aumento 0, não conta
 }
 
 // Evolução média (%) dos exercícios de um grupo; null = ainda faltam registros
 function evolucaoGrupo(g) {
-  const v = dados.exercicios.filter(e => e.grupo === g).map(e => historico(e.id)).filter(h => h.length >= 4 && forca(h[h.length - 1]) > 0)
+  const v = dados.exercicios.filter(e => e.grupo === g).map(e => historico(e.id)).filter(h => h.length >= 4 && forca(h[h.length - 1]) > 0 && forca(h[0]) > 0)
     .map(h => (forca(h[0]) / forca(h[h.length - 1]) - 1) * 100);
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }

@@ -51,7 +51,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const limitar = (n, min, max) => Math.min(max, Math.max(min, n));
 const kgOk = n => Math.round(limitar(n, 0, 999) * 100) / 100;
-const repOk = n => Math.round(limitar(n, 0, 99));
+const repOk = n => Math.round(limitar(n, 0, 600));
 const num = n => n.toLocaleString('pt-BR', { maximumFractionDigits: 2, useGrouping: false });
 const lerNum = s => { const t = String(s).trim().replace(',', '.'); return t === '' || !isFinite(t) ? null : Number(t); };
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
@@ -110,7 +110,8 @@ function conferir(d) {
   const qtd = v => limitar(Math.round(n(v)), 1, 12);
   const exercicios = d.exercicios.map(e => ({
     id: txt(e.id), nome: txt(e.nome), grupo: GRUPOS.includes(e.grupo) ? e.grupo : falha(),
-    passo: n(e.passo) > 0 ? kgOk(e.passo) : falha(), inicio: kgOk(n(e.inicio)), arquivado: !!e.arquivado,
+    passo: n(e.passo) >= 0 ? kgOk(e.passo) : falha(), inicio: kgOk(n(e.inicio)), arquivado: !!e.arquivado,
+    ...(e.tempo ? { tempo: true } : {}),   // registrado em segundos, como a prancha
   }));
   const ids = new Set(exercicios.map(e => e.id));
   if (ids.size !== exercicios.length) falha();
@@ -153,9 +154,40 @@ const treino = id => dados.treinos.find(t => t.id === id);
 const depois = (a, b) => (b.data + String(b.hora).padStart(15, '0')).localeCompare(a.data + String(a.hora).padStart(15, '0'));
 const historico = id => dados.registros.filter(r => r.ex === id).sort(depois);
 
+/* ----- Biblioteca: liga os exercícios do app aos 145 da biblioteca ----- */
+
+const GRUPO_DE = {
+  peito: 'Peito', 'tríceps': 'Tríceps', ombro: 'Ombro', 'trapézio': 'Ombro', costas: 'Costas', lombar: 'Costas', 'bíceps': 'Bíceps', 'antebraço': 'Bíceps',
+  'abdômen': 'Abdômen', 'quadríceps': 'Pernas', 'posteriores de coxa': 'Pernas', 'glúteos': 'Pernas', adutores: 'Pernas', panturrilha: 'Panturrilha',
+};
+// Exercícios que já vinham no app e o nome deles na biblioteca
+const NA_BIBLIOTECA = {
+  'sup-reto': 'supino_reto_barra', 'sup-incl': 'supino_inclinado_barra', voador: 'crucifixo_maquina', 'sup-maq': 'supino_reto_maquina', crucifixo: 'crucifixo_reto_halteres',
+  'tri-cross': 'triceps_pulley_barra', 'tri-testa': 'triceps_testa_barra', 'tri-corda': 'triceps_corda', 'tri-frances': 'triceps_frances_halter',
+  'desenv-maq': 'desenvolvimento_maquina', 'elev-front': 'elevacao_frontal_anilha', 'elev-lat': 'elevacao_lateral_halteres', 'desenv-halt': 'desenvolvimento_halteres',
+  puxada: 'puxada_frontal_aberta', 'rem-halter': 'remada_unilateral_halter', 'rem-baixa': 'remada_baixa_triangulo', 'rem-maq': 'remada_maquina',
+  scott: 'rosca_scott_barra', 'rosca-direta': 'rosca_direta_barra', 'rosca-conc': 'rosca_concentrada', martelo: 'rosca_martelo',
+  flexora: 'cadeira_flexora', extensora: 'cadeira_extensora', leg: 'leg_press_45', agacha: 'agachamento_livre', 'pant-pe': 'panturrilha_em_pe', 'pant-sent': 'panturrilha_sentado',
+  'abd-maq': 'abdominal_maquina', 'abd-polia': 'abdominal_polia', inverso: 'crucifixo_inverso_maquina', 'lat-polia': 'elevacao_lateral_polia', stiff: 'stiff_halteres',
+};
+const simples = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const porId = new Map(), porNome = new Map();
+for (const b of BIBLIOTECA) { porId.set(b.id, b); for (const n of [b.nome, ...b.outros]) porNome.set(simples(n), b); }
+const naBiblioteca = e => porId.get(NA_BIBLIOTECA[e.id] || e.id) || porNome.get(simples(e.nome));
+
+// Traz um exercício da biblioteca para a lista do app (ou recupera, se já existiu)
+function adotar(b) {
+  let e = dados.exercicios.find(x => naBiblioteca(x) === b);
+  if (e) e.arquivado = false;
+  else { e = { id: b.id, nome: b.nome, grupo: GRUPO_DE[b.musculo], passo: b.passo, inicio: 0, arquivado: false, ...(b.tempo ? { tempo: true } : {}) }; dados.exercicios.push(e); }
+  return e.id;
+}
+
 // Progressão: fez todas as séries planejadas, todas com 12 ou mais repetições?
+// Aumento 0 desliga a sugestão naquele exercício
 function sugestao(id) {
   const r = historico(id)[0];
+  if (!exer(id).passo || exer(id).tempo) return null;
   if (!r || r.series.length < r.planejadas || !r.series.every(s => s.reps >= REP_MAX && s.kg > 0)) return null;
   const passo = exer(id).passo;
   const cargas = r.series.map(s => kgOk(s.kg + passo));
@@ -167,13 +199,15 @@ function itemDeSessao(id, series) {
   const r = historico(id)[0];
   const lista = Array.from({ length: series }, (_, i) => {
     const s = r && (r.series[i] || r.series[r.series.length - 1]);
-    return s ? { kg: s.kg, reps: s.reps } : { kg: exer(id).inicio, reps: REP_MIN };
+    return s ? { kg: s.kg, reps: s.reps } : { kg: exer(id).inicio, reps: exer(id).tempo ? 30 : REP_MIN };
   });
   return { ex: id, planejadas: series, series: lista };
 }
 
 const feitas = item => item.series.filter(s => s.feita).length;
-const resumo = series => series.map(s => `${num(s.kg)} kg × ${s.reps}`).join('  ·  ');
+// Uma série por escrito: "20 kg × 12", "12 repetições" (sem carga) ou "45 s" (por tempo)
+const escrita = (s, id) => exer(id).tempo ? `${s.kg ? num(s.kg) + ' kg × ' : ''}${s.reps} s` : s.kg ? `${num(s.kg)} kg × ${s.reps}` : plural(s.reps, 'repetição', 'repetições');
+const resumo = (series, id) => series.length > 1 && !series.some(s => s.kg) ? series.map(s => s.reps).join(' · ') + (exer(id).tempo ? ' s' : ' repetições') : series.map(s => escrita(s, id)).join('  ·  ');
 
 // Passa as séries marcadas para o histórico e encerra o treino
 function gravarSessao() {
@@ -185,7 +219,7 @@ function gravarSessao() {
     total += prontas.length;
     const registro = { id: novoId(), ex: item.ex, data: s.data, hora: Date.now(), treino: treino(s.treino).nome, planejadas: item.planejadas, series: prontas };
     dados.registros.push(registro);
-    if (bateuRecorde(item.ex, registro)) { const m = melhorSerie(registro); novos.push({ nome: exer(item.ex).nome, texto: `${num(m.kg)} kg × ${m.reps}` }); }
+    if (bateuRecorde(item.ex, registro)) { const m = melhorSerie(registro); novos.push({ nome: exer(item.ex).nome, texto: escrita(m, item.ex) }); }
     const sug = sugestao(item.ex);
     if (sug) aumentos.push({ nome: exer(item.ex).nome, texto: sug.texto });
   }
@@ -251,48 +285,53 @@ function telaSessao() {
   const nome = qtd ? exer(s.itens[ui.aberto].ex).nome : t.nome;
   return `<header class="cena">${foto(t)}<p class="suave">${qtd ? `${ui.aberto + 1} de ${qtd}` : 'Em andamento'}</p><h1 class="${nome.length > 24 ? 'longo' : ''}">${esc(nome)}</h1></header>
     ${qtd ? cartaoExercicio(s.itens[ui.aberto], ui.aberto) : ''}
-    ${qtd > 1 || vagas.length ? '<h2>Neste treino</h2>' : ''}<div class="bloco">${s.itens.map((x, i) => i === ui.aberto ? '' : `<button class="item" data-a="abrir" data-i="${i}"><span class="${feitas(x) === x.series.length ? 'pronto' : ''}">${esc(exer(x.ex).nome)}</span><span class="medio">${feitas(x) === x.series.length ? '✓' : `${feitas(x)} de ${x.series.length}`}</span></button>`).join('')}
-    ${vagas.map(v => `<button class="item" data-a="definirVaga" data-p="${v.p}"><span>${v.grupo}<span class="suave">Escolher exercício</span></span><span aria-hidden="true">+</span></button>`).join('')}</div>
+    <h2>Neste treino</h2><div class="bloco">${s.itens.map((x, i) => i === ui.aberto ? '' : `<button class="item" data-a="abrir" data-i="${i}"><span class="${feitas(x) === x.series.length ? 'pronto' : ''}">${esc(exer(x.ex).nome)}</span><span class="medio">${feitas(x) === x.series.length ? '✓' : `${feitas(x)} de ${x.series.length}`}</span></button>`).join('')}
+    ${vagas.map(v => `<button class="item" data-a="definirVaga" data-p="${v.p}"><span>${v.grupo}<span class="suave">Escolher exercício</span></span><span aria-hidden="true">+</span></button>`).join('')}
+    <button class="item" data-a="incluir"><b>Incluir exercício</b><span aria-hidden="true">+</span></button></div>
     <p class="suave contagem">${prontas} de ${plural(total, 'série feita', 'séries feitas')}</p><button class="principal largo" data-a="concluir">Concluir treino</button>
     <button class="largo discreto" data-a="descartar">Cancelar treino</button>`;
 }
 
 function cartaoExercicio(item, i) {
   const n = feitas(item), ant = historico(item.ex)[0], sug = sugestao(item.ex), iguais = ant && ant.series.every(s => s.kg === ant.series[0].kg && s.reps === ant.series[0].reps);
-  const antes = n ? '' : `<div class="serie"><p class="medio">Última vez</p><p>${ant ? (iguais ? `${resumo(ant.series.slice(0, 1))}, ${plural(ant.series.length, 'série', 'séries')}` : resumo(ant.series)) : 'Ainda não feito'}</p></div>`;
+  const antes = n ? '' : `<div class="serie"><p class="medio">Última vez</p><p>${ant ? (iguais ? `${resumo(ant.series.slice(0, 1), item.ex)}, ${plural(ant.series.length, 'série', 'séries')}` : resumo(ant.series, item.ex)) : 'Ainda não feito'}</p></div>`;
   const aumento = !sug || n === item.series.length ? '' : item.aumentou ? `<div class="serie"><p class="medio">Carga aumentada</p><p>Pelo menos ${REP_MIN} repetições</p></div>`
     : `<button class="serie" data-a="aumentar" data-i="${i}"><span class="medio">Hora de aumentar</span><b>${sug.texto} ›</b></button>`;
   return `<section class="exercicio">${antes}${aumento}${item.series.map((s, j) => cartaoSerie(s, i, j)).join('')}
     <div class="dupla opcoes-ex"><button data-a="menosSerie" data-i="${i}" ${item.series.length < 2 || item.series[item.series.length - 1].feita ? 'disabled' : ''}>− Série</button>
-    <button data-a="maisSerie" data-i="${i}" ${item.series.length >= 12 ? 'disabled' : ''}>+ Série</button><button data-a="trocar" data-i="${i}">Trocar</button></div></section>`;
+    <button data-a="maisSerie" data-i="${i}" ${item.series.length >= 12 ? 'disabled' : ''}>+ Série</button><button data-a="trocar" data-i="${i}">Trocar</button></div>
+    <div class="dupla opcoes-ex">${naBiblioteca(exer(item.ex)) ? `<button data-a="comoFazer" data-id="${esc(item.ex)}">Como fazer</button>` : ''}<button data-a="tirarHoje" data-i="${i}" ${n ? 'disabled' : ''}>Tirar de hoje</button></div></section>`;
 }
 
 function cartaoSerie(s, i, j) {
-  if (s.feita) return `<button class="serie feita" data-a="feita" data-i="${i}" data-j="${j}" aria-label="Série ${j + 1} feita, ${num(s.kg)} kg, ${s.reps} repetições. Tocar para corrigir"><span class="medio">Série ${j + 1}</span><span>${num(s.kg)} kg × ${s.reps}  ✓</span></button>`;
+  const { ex } = ses(i), { tempo } = exer(ex), unidade = tempo ? 'segundos' : 'repetições';
+  if (s.feita) return `<button class="serie feita" data-a="feita" data-i="${i}" data-j="${j}" aria-label="Série ${j + 1} feita, ${escrita(s, ex)}. Tocar para corrigir"><span class="medio">Série ${j + 1}</span><span>${escrita(s, ex)}  ✓</span></button>`;
   const livre = ses(i).series.findIndex(x => !x.feita), foco = ui.foco && ui.foco.i === i && ses(i).series[ui.foco.j] && !ses(i).series[ui.foco.j].feita ? ui.foco.j : livre;
-  if (j !== foco) return `<button class="serie espera" data-a="focar" data-i="${i}" data-j="${j}" aria-label="Ajustar série ${j + 1}"><span class="medio">Série ${j + 1}</span><span class="medio" id="p-${i}-${j}">${num(s.kg)} kg × ${s.reps}</span></button>`;
+  if (j !== foco) return `<button class="serie espera" data-a="focar" data-i="${i}" data-j="${j}" aria-label="Ajustar série ${j + 1}"><span class="medio">Série ${j + 1}</span><span class="medio" id="p-${i}-${j}">${escrita(s, ex)}</span></button>`;
   const campo = (k, nome) => `<input aria-label="${nome}, série ${j + 1}" id="v-${i}-${j}-${k}" data-i="${i}" data-j="${j}" data-k="${k}" type="text" inputmode="${k === 'kg' ? 'decimal' : 'numeric'}" autocomplete="off" value="${num(s[k])}">`;
   return `<div class="atual"><p class="qual">Série ${j + 1} <span class="medio">de ${ses(i).series.length}</span></p>
     <label class="carga" data-l="${num(s.kg).length}"><span class="medida"><span aria-hidden="true">${num(s.kg)}</span>${campo('kg', 'kg')}</span><small>kg</small></label>
     <div class="trilho">${regua('kg', i, j)}</div>
-    <div class="trilho reps">${regua('reps', i, j)}${campo('reps', 'repetições')}</div><p class="suave">repetições</p>
+    <div class="trilho reps ${tempo ? 'tempo' : ''}">${regua('reps', i, j)}${campo('reps', unidade)}</div><p class="suave">${unidade}</p>
     <button class="redondo" data-a="feita" data-i="${i}" data-j="${j}" aria-label="Concluir série ${j + 1}">${CERTO}</button></div>`;
 }
 
 /* ----- Régua: desliza para escolher a carga e as repetições ----- */
 
 // Valores da régua. Na carga, a régua para de um em um aumento do exercício, contado a partir da carga atual
+const passoRegua = i => exer(ses(i).ex).passo || 1;   // sem aumento definido, a régua anda de 1 em 1 kg
 function valores(k, i, j) {
   const v = ses(i).series[j][k];
+  if (k === 'reps' && exer(ses(i).ex).tempo) return [...new Set([v, ...Array.from({ length: Math.ceil(Math.max(180, v + 60) / 5) }, (_, n) => 5 + n * 5)])].sort((a, b) => a - b);
   if (k === 'reps') { const a = Math.min(1, v); return Array.from({ length: Math.max(30, v + 5) - a + 1 }, (_, n) => a + n); }
-  const p = exer(ses(i).ex).passo, abaixo = Math.min(200, Math.floor(v / p + 1e-9)), ini = v - abaixo * p;
+  const p = passoRegua(i), abaixo = Math.min(200, Math.floor(v / p + 1e-9)), ini = v - abaixo * p;
   return Array.from({ length: abaixo + 61 }, (_, n) => kgOk(ini + n * p)).filter((x, n, l) => !n || x > l[n - 1]);
 }
 // Riscos a cada 10 pontos da tela; um número a cada 100, sempre com o valor atual numerado
 function riscos(k, i, j) {
   const l = valores(k, i, j);
   if (k === 'reps') return l.map(v => `<i data-v="${v}">${v}</i>`).join('');
-  const p = exer(ses(i).ex).passo, casa = (p >= 2 && p <= 5 && Number.isInteger(p) ? p : p > 2 ? 5 : 2) * 10, cada = Math.round(100 / casa), meio = l.indexOf(ses(i).series[j].kg);
+  const p = passoRegua(i), casa = (p >= 2 && p <= 5 && Number.isInteger(p) ? p : p > 2 ? 5 : 2) * 10, cada = Math.round(100 / casa), meio = l.indexOf(ses(i).series[j].kg);
   return l.map((v, n) => `<i data-v="${v}" style="flex-basis:${casa}px"${(n - meio) % cada ? (casa === 50 ? ' class="maior"' : '') + '>' : ` class="maior"><span>${num(v)}</span>`}</i>`).join('');
 }
 const regua = (k, i, j) => `<div class="regua" data-i="${i}" data-j="${j}" data-k="${k}" tabindex="-1" aria-hidden="true">${riscos(k, i, j)}</div>`;
@@ -317,7 +356,7 @@ function telaHistorico() {
   if (ui.calendario) return topo + telaCalendario();
   return topo + (com.length ? GRUPOS.map(g => {
     const l = com.filter(x => x.e.grupo === g);
-    return l.length ? `<h2>${g}</h2><div class="bloco">` + l.map(({ e, h }) => { const m = melhorSerie(h[0]); return `<button class="item" data-a="verHist" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">${diaCurto(h[0].data)}</span></span><span>${num(m.kg)} kg × ${m.reps}</span></button>`; }).join('') + '</div>' : '';
+    return l.length ? `<h2>${g}</h2><div class="bloco">` + l.map(({ e, h }) => { const m = melhorSerie(h[0]); return `<button class="item" data-a="verHist" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">${diaCurto(h[0].data)}</span></span><span>${escrita(m, e.id)}</span></button>`; }).join('') + '</div>' : '';
   }).join('') : '<p>Seus exercícios aparecem aqui depois que você concluir o primeiro treino.</p>');
 }
 
@@ -335,7 +374,7 @@ function telaAjustes() {
   if (ui.editar) return telaEditarTreino();
   if (ui.lista) return `<button class="voltar" data-a="verLista" data-v="">‹ Ajustes</button><h1>Exercícios</h1>
     <button class="principal largo" data-a="formEx" data-id="">Cadastrar exercício</button>` +
-    GRUPOS.map(g => { const l = dados.exercicios.filter(e => e.grupo === g && !e.arquivado); return l.length ? `<h2>${g}</h2><div class="bloco">` + l.map(e => `<button class="item" data-a="formEx" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">Aumenta de ${num(e.passo)} em ${num(e.passo)} kg</span></span><span class="suave">Editar</span></button>`).join('') + '</div>' : ''; }).join('');
+    GRUPOS.map(g => { const l = dados.exercicios.filter(e => e.grupo === g && !e.arquivado); return l.length ? `<h2>${g}</h2><div class="bloco">` + l.map(e => `<button class="item" data-a="formEx" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">${e.passo && !e.tempo ? `Aumenta de ${num(e.passo)} em ${num(e.passo)} kg` : 'Sem sugestão de aumento'}</span></span><span class="suave">Editar</span></button>`).join('') + '</div>' : ''; }).join('');
   return `<h1>Ajustes</h1><h2>Treinos</h2><div class="bloco">
     ${dados.treinos.map(t => `<button class="item" data-a="editarTreino" data-id="${esc(t.id)}"><span>${esc(t.nome)}<span class="suave">${plural(t.itens.length, 'exercício', 'exercícios')}</span></span><span aria-hidden="true">›</span></button>`).join('')}</div>
     <h2>Exercícios</h2><button class="item solto" data-a="verLista" data-v="1"><span>Ver e editar exercícios<span class="suave">Nome, grupo e aumento de carga</span></span><span aria-hidden="true">›</span></button>
@@ -370,28 +409,49 @@ function confirmar(titulo, texto, botao, fn, perigo = false) {
   abrirFolha(`<h3>${esc(titulo)}</h3><p>${esc(texto)}</p><button class="largo ${perigo ? 'perigo' : 'principal'}" data-a="sim">${esc(botao)}</button><button class="largo" data-a="fechar">Voltar</button>`);
 }
 
-/* escolha = { titulo, grupo (null = todos), fora: ids já usados, duracao: mostra "só hoje / sempre", fn(id, sempre) } */
-function abrirEscolha(e) { escolha = { sempre: false, ...e }; desenharEscolha(); }
+/* escolha = { titulo, grupo (null = todos), de: exercício que será trocado, fora: ids já usados, duracao: mostra "só hoje / sempre", fn(id, sempre) } */
+function abrirEscolha(e) { escolha = { sempre: false, busca: '', ...e }; desenharEscolha(); }
 function desenharEscolha() {
-  const { titulo, grupo, fora, duracao, sempre } = escolha;
-  const secoes = (grupo ? [grupo] : GRUPOS).map(g => {
-    const l = dados.exercicios.filter(e => e.grupo === g && !e.arquivado && !fora.includes(e.id));
-    return (grupo ? '' : l.length ? `<h2>${g}</h2>` : '') + l.map(e => { const h = historico(e.id)[0]; return `<button class="item" data-a="escolher" data-id="${esc(e.id)}"><span>${esc(e.nome)}<span class="suave">${h ? 'Última vez: ' + resumo(h.series) : 'Sem histórico'}</span></span></button>`; }).join('');
-  }).join('');
+  const { titulo, grupo, duracao, sempre, busca } = escolha;
   abrirFolha(`<h3>${esc(titulo)}</h3>
     ${duracao ? `<div class="opcoes"><button data-a="duracao" data-v="" aria-pressed="${!sempre}">Só hoje</button><button data-a="duracao" data-v="1" aria-pressed="${sempre}">Sempre</button></div>` : ''}
-    ${secoes || '<p>Nenhum outro exercício deste grupo. Cadastre um novo.</p>'}
+    <input class="busca" id="f-busca" type="search" autocomplete="off" placeholder="Buscar nome ou aparelho" aria-label="Buscar exercício" value="${esc(busca)}">
+    <div class="fichas rolo">${GRUPOS.map(g => `<button data-a="grupoEscolha" data-v="${g}" aria-pressed="${g === grupo}">${g}</button>`).join('')}</div>
+    <div id="achados">${listaEscolha()}</div>
     <button class="principal largo" data-a="formEx" data-id="" data-escolha="1">Cadastrar novo</button><button class="largo" data-a="fechar">Voltar</button>`);
+  const f = folha.querySelector('.rolo'), a = f.querySelector('[aria-pressed="true"]');
+  if (a) f.scrollLeft = a.offsetLeft - f.offsetLeft - 60;
+}
+
+// Seus exercícios e os da biblioteca. Cada opção: { e: exercício do app (se já existe), b: ficha da biblioteca (se existe) }
+function listaEscolha() {
+  const { grupo, fora, de, busca } = escolha, palavras = simples(busca).split(/\s+/).filter(Boolean);
+  const seus = dados.exercicios.filter(e => !e.arquivado).map(e => ({ e, b: naBiblioteca(e) })), ja = new Set(seus.map(x => x.b));
+  const todas = [...seus, ...BIBLIOTECA.filter(b => !ja.has(b)).map(b => ({ b }))].filter(x => !x.e || !fora.includes(x.e.id));
+  const nome = x => x.e ? x.e.nome : x.b.nome, grupoDe = x => x.e ? x.e.grupo : GRUPO_DE[x.b.musculo];
+  const linha = x => {
+    const h = x.e && historico(x.e.id)[0];
+    return `<button class="item" data-a="escolher" ${x.e ? `data-id="${esc(x.e.id)}"` : `data-b="${x.b.id}"`}><span>${esc(nome(x))}<span class="suave">${h ? 'Última vez: ' + resumo(h.series, x.e.id) : x.b ? esc(x.b.aparelho) : 'Sem histórico'}</span></span></button>`;
+  };
+  const secao = (t, l) => l.length ? `<h2>${t}</h2>${l.map(linha).join('')}` : '';
+  if (palavras.length) {   // a busca olha todos os grupos
+    const l = todas.filter(x => { const t = simples([nome(x), grupoDe(x), ...(x.b ? [x.b.nome, ...x.b.outros, x.b.aparelho, x.b.musculo] : [])].join(' ')); return palavras.every(p => t.includes(p)); });
+    return GRUPOS.map(g => secao(g, l.filter(x => grupoDe(x) === g))).join('') || '<p class="vazio">Nada encontrado. Você pode cadastrar um novo.</p>';
+  }
+  if (!grupo) return GRUPOS.map(g => secao(g, todas.filter(x => x.e && x.e.grupo === g))).join('');
+  const doGrupo = todas.filter(x => grupoDe(x) === grupo || (x.b && GRUPO_DE[x.b.musculo] === grupo));
+  const atual = de && naBiblioteca(exer(de)), iguais = atual && GRUPO_DE[atual.musculo] === grupo ? atual.subs.map(id => todas.find(x => x.b && x.b.id === id)).filter(Boolean) : [];
+  const resto = doGrupo.filter(x => !iguais.includes(x));
+  return (secao('Equivalentes', iguais) + secao('Seus exercícios', resto.filter(x => x.e)) + secao('Da biblioteca', resto.filter(x => !x.e))) || '<p class="vazio">Nenhum outro exercício deste grupo.</p>';
 }
 
 function formExercicio(id, paraEscolha) {
-  const e = id ? exer(id) : { nome: '', grupo: (paraEscolha && escolha.grupo) || 'Peito', passo: 2 };
-  const travado = paraEscolha && escolha.grupo;
+  const e = id ? exer(id) : { nome: paraEscolha ? escolha.busca.trim() : '', grupo: (paraEscolha && escolha.grupo) || 'Peito', passo: 2 };
   abrirFolha(`<h3>${id ? 'Editar exercício' : 'Novo exercício'}</h3>
     <label class="campo">Nome<input id="f-nome" maxlength="80" autocomplete="off" value="${esc(e.nome)}"></label>
-    <label class="campo">Grupo muscular<select id="f-grupo" ${travado ? 'disabled' : ''}>${GRUPOS.map(g => `<option ${g === e.grupo ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
+    <label class="campo">Grupo muscular<select id="f-grupo">${GRUPOS.map(g => `<option ${g === e.grupo ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
     <label class="campo">Menor aumento de carga (kg)<input id="f-passo" inputmode="decimal" autocomplete="off" value="${num(e.passo)}"></label>
-    <p class="suave">É a diferença entre um peso e o próximo. Exemplo: halteres de 10 e 12 kg, aumento de 2.</p>
+    <p class="suave">É a diferença entre um peso e o próximo. Exemplo: halteres de 10 e 12 kg, aumento de 2. Com 0, o app não sugere aumentar.</p>
     <p id="erro" class="perigo" role="alert"></p>
     <button class="principal largo" data-a="salvarEx" data-id="${esc(id || '')}" data-escolha="${paraEscolha ? 1 : ''}">Salvar</button>
     ${id ? `<button class="largo perigo" data-a="excluirEx" data-id="${esc(id)}">Excluir exercício</button>` : ''}<button class="largo" data-a="fechar">Voltar</button>`);
@@ -421,7 +481,7 @@ function definirValor(i, j, k, v) {
   for (const x of seguem.lista) {
     series[x].kg = v;
     const texto = $(`#p-${i}-${x}`);
-    if (texto) texto.textContent = `${num(v)} kg × ${series[x].reps}`;
+    if (texto) texto.textContent = escrita(series[x], ses(i).ex);
   }
   dados.sessao.hora = Date.now();
 }
@@ -439,7 +499,7 @@ const acoes = {
   abrir({ i }) { ui.aberto = +i; ui.foco = null; mostrar(true); },
   feita({ i, j }) {
     const item = ses(i), s = item.series[j];
-    if (!s.feita && s.reps < 1) return aviso('Informe pelo menos 1 repetição.');
+    if (!s.feita && s.reps < 1) return aviso(`Informe pelo menos 1 ${exer(item.ex).tempo ? 'segundo' : 'repetição'}.`);
     if (s.feita) { delete s.feita; ui.foco = { i: +i, j: +j }; } else { s.feita = true; ui.foco = null; }
     dados.sessao.hora = Date.now();
     let proximo = -1;
@@ -461,7 +521,7 @@ const acoes = {
   trocar({ i }) {
     i = +i;
     const atual = exer(ses(i).ex);
-    abrirEscolha({ titulo: `Trocar ${atual.nome}`, grupo: atual.grupo, fora: dados.sessao.itens.map(x => x.ex), duracao: true, fn(id, sempre) {
+    abrirEscolha({ titulo: `Trocar ${atual.nome}`, grupo: atual.grupo, de: atual.id, fora: dados.sessao.itens.map(x => x.ex), duracao: true, fn(id, sempre) {
       const item = ses(i), n = feitas(item);
       const novo = itemDeSessao(id, Math.max(1, item.series.length - n));
       if (n) { // já fez séries do exercício antigo: mantém as feitas e põe o novo logo abaixo
@@ -477,6 +537,26 @@ const acoes = {
       }
       tudo(); irPara(ui.aberto); aviso(texto);
     } });
+  },
+  // Exercício a mais: entra no fim do treino de hoje e, se quiser, também no treino salvo
+  incluir() {
+    abrirEscolha({ titulo: 'Incluir exercício', grupo: null, fora: dados.sessao.itens.map(x => x.ex), duracao: true, fn(id, sempre) {
+      const { itens } = treino(dados.sessao.treino);
+      ui.aberto = dados.sessao.itens.push(itemDeSessao(id, 3)) - 1; ui.foco = null;
+      if (sempre && !itens.some(x => x.ex === id)) itens.push({ ex: id, series: 3 });
+      tudo(true); aviso(sempre ? 'Incluído também nos próximos treinos.' : 'Incluído só hoje.');
+    } });
+  },
+  tirarHoje({ i }) {
+    dados.sessao.itens.splice(+i, 1); ui.aberto = null; ui.foco = null;
+    tudo(true); aviso('Tirado só do treino de hoje.');
+  },
+  comoFazer({ id }) {
+    const e = exer(id), b = naBiblioteca(e);
+    abrirFolha(`<h3>${esc(e.nome)}</h3><p>${esc(b.como)}</p>
+      <h2>Evite</h2><ul class="lista">${b.erros.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <h2>Músculos e aparelho</h2><ul class="lista"><li><span>Principal</span><b>${esc(b.musculo)}</b></li>${b.tambem.length ? `<li><span>Também</span><b>${esc(b.tambem.join(', '))}</b></li>` : ''}<li><span>Aparelho</span><b>${esc(b.aparelho)}</b></li></ul>
+      <button class="principal largo" data-a="fechar">Ok</button>`);
   },
   definirVaga({ p }) {
     const t = treino(dados.sessao.treino), v = t.itens[p];
@@ -503,12 +583,13 @@ const acoes = {
 
   /* Escolher e cadastrar exercício */
   duracao({ v }) { escolha.sempre = !!v; desenharEscolha(); },
-  escolher({ id }) { const { fn, sempre } = escolha; fecharFolha(); fn(id, sempre); },
+  grupoEscolha({ v }) { escolha.grupo = escolha.grupo === v && !escolha.busca ? null : v; escolha.busca = ''; desenharEscolha(); },
+  escolher({ id, b }) { const { fn, sempre } = escolha; fecharFolha(); fn(b ? adotar(porId.get(b)) : id, sempre); },
   formEx({ id, escolha: e }) { formExercicio(id, !!e); },
   salvarEx({ id, escolha: e }) {
     const nome = $('#f-nome').value.trim(), grupo = $('#f-grupo').value, passo = lerNum($('#f-passo').value);
     if (!nome) return erro('Escreva o nome do exercício.');
-    if (passo === null || kgOk(passo) <= 0) return erro('O aumento precisa ser maior que zero.');
+    if (passo === null || passo < 0) return erro('Escreva o aumento em kg. Pode ser 0.');
     const igual = dados.exercicios.find(x => x.id !== id && mesmoNome(x.nome, nome));
     if (igual && !igual.arquivado) return erro(`Já existe um exercício com esse nome em ${igual.grupo}.`);
     if (igual && id) return erro('Esse nome é de um exercício excluído. Use outro nome.');
@@ -531,12 +612,12 @@ const acoes = {
   verHist({ id }) { ui.hist = id || null; mostrar(true); },
   editarReg({ id }) {
     const r = dados.registros.find(x => x.id === id);
-    abrirFolha(`<h3>${dataBonita(r.data)}</h3>${r.series.map((s, j) => `<div class="linha-reg"><span>Série ${j + 1}</span><label>kg<input class="r-kg" inputmode="decimal" value="${num(s.kg)}"></label><label>repetições<input class="r-reps" inputmode="numeric" value="${s.reps}"></label></div>`).join('')}
+    abrirFolha(`<h3>${dataBonita(r.data)}</h3>${r.series.map((s, j) => `<div class="linha-reg"><span>Série ${j + 1}</span><label>kg<input class="r-kg" inputmode="decimal" value="${num(s.kg)}"></label><label>${exer(r.ex).tempo ? 'segundos' : 'repetições'}<input class="r-reps" inputmode="numeric" value="${s.reps}"></label></div>`).join('')}
       <p id="erro" class="perigo" role="alert"></p><button class="principal largo" data-a="salvarReg" data-id="${esc(id)}">Salvar</button><button class="largo perigo" data-a="apagarReg" data-id="${esc(id)}">Apagar registro</button><button class="largo" data-a="fechar">Voltar</button>`);
   },
   salvarReg({ id }) {
     const kg = [...document.querySelectorAll('.r-kg')].map(x => lerNum(x.value)), reps = [...document.querySelectorAll('.r-reps')].map(x => lerNum(x.value));
-    if (kg.some(v => v === null || v < 0) || reps.some(v => v === null || v < 1)) return erro('Preencha a carga e pelo menos 1 repetição em cada série.');
+    if (kg.some(v => v === null || v < 0) || reps.some(v => v === null || v < 1)) return erro('Preencha os dois números em cada série. A carga pode ser 0.');
     dados.registros.find(x => x.id === id).series = kg.map((v, j) => ({ kg: kgOk(v), reps: repOk(reps[j]) }));
     fecharFolha(); tudo(); aviso('Registro corrigido.');
   },
@@ -569,7 +650,7 @@ const acoes = {
   },
   trocarT({ p }) {
     const l = treino(ui.editar).itens, i = l[p], grupo = i.ex ? exer(i.ex).grupo : i.grupo;
-    abrirEscolha({ titulo: `Escolher exercício de ${grupo}`, grupo, fora: l.map(x => x.ex), fn(id) { l[p] = { ex: id, series: i.series }; tudo(); } });
+    abrirEscolha({ titulo: i.ex ? `Trocar ${exer(i.ex).nome}` : 'Escolher exercício', grupo, de: i.ex, fora: l.map(x => x.ex), fn(id) { l[p] = { ex: id, series: i.series }; tudo(); } });
   },
   adicionarT() {
     const l = treino(ui.editar).itens;
@@ -612,6 +693,14 @@ document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-a]');
   if (b && !b.disabled) acoes[b.dataset.a](b.dataset);
   else if (ev.target === folha) fecharFolha();   // toque fora da janela
+});
+
+// Buscar exercício: só a lista muda, para o teclado continuar aberto
+folha.addEventListener('input', ev => {
+  if (ev.target.id !== 'f-busca') return;
+  escolha.busca = ev.target.value;
+  $('#achados').innerHTML = listaEscolha();
+  folha.querySelectorAll('.rolo button').forEach(b => b.setAttribute('aria-pressed', !escolha.busca.trim() && b.dataset.v === escolha.grupo));
 });
 
 // Digitar direto no campo de kg ou repetições

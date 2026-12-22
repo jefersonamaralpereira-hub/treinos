@@ -205,6 +205,18 @@ summary .suave { display: block; }
 .lista li { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--linha); color: var(--suave); }
 .lista b { color: var(--texto); }
 
+/* Escolher exercício */
+.busca { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-height: 48px; padding: 8px 18px; margin-bottom: 12px; font-size: 17px; background: #0b0b0c; color: var(--texto); border: 1px solid #ffffff38; border-radius: 99px; }
+.busca::placeholder { color: var(--suave); }
+.rolo { flex-wrap: nowrap; overflow-x: auto; margin: 0 -22px; padding: 2px 22px; scrollbar-width: none; }
+.rolo::-webkit-scrollbar { display: none; }
+.rolo button { flex: none; }
+#achados h2 { margin: 26px 0 10px; }
+#achados { margin-bottom: 14px; }
+.lista li b { text-align: right; }
+.tempo { --lente: 112px; }
+.exercicio .opcoes-ex + .opcoes-ex { border-top: 0; padding-top: 0; }
+
 /* Edição */
 .sugestao { color: var(--suave); }
 .mini { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; align-items: center; }
