@@ -1,8 +1,8 @@
 // Guarda os arquivos do app no aparelho para ele abrir sem internet.
 // Ao mudar qualquer arquivo do app, aumente o número da VERSAO.
 const PREFIXO = 'meus-treinos-';
-const VERSAO = PREFIXO + '3';
-const ARQUIVOS = ['./', 'index.html', 'estilo.css', 'app.js', 'manifest.webmanifest', 'icone-180.png', 'icone-192.png', 'icone-512.png'];
+const VERSAO = PREFIXO + '5';
+const ARQUIVOS = ['./', 'index.html', 'estilo.css', 'app.js', 'plano.js', 'evolucao.js', 'manifest.webmanifest', 'icone-180.png', 'icone-192.png', 'icone-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSAO)
